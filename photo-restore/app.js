@@ -53,7 +53,6 @@
   async function handleFile(file) {
     if (!file) return;
     cancelAutoDetect(false);
-    cancelEdgeDetection(false);
     clearStatus();
     if (!file.type.startsWith('image/')) {
       status('Please choose an image file (JPG, PNG or WebP).', 'error');
