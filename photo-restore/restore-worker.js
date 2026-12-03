@@ -1,4 +1,6 @@
+const LOCAL_ORT_BASE = new URL('./vendor/onnxruntime-web/', self.location.href).href;
 const ORT_CDN_BASES = [
+  LOCAL_ORT_BASE,
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
   'https://unpkg.com/onnxruntime-web@1.31.1/dist/'
 ];
@@ -25,7 +27,10 @@ if (ort) {
     ort = null;
   }
 }
-const MODEL_URL = 'https://huggingface.co/Saimon8420/realesr-general-x4v3-web/resolve/a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1/realesr-general-x4v3-static384.onnx';
+const MODEL_URLS = [
+  new URL('./models/realesr-general-x4v3-static384.onnx', self.location.href).href,
+  'https://huggingface.co/Saimon8420/realesr-general-x4v3-web/resolve/a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1/realesr-general-x4v3-static384.onnx'
+];
 const MODEL_SHA256 = '85ff534471b543c25d65079838763531070e18951e441d43edeed45f82ce320a';
 const MODEL_CACHE = 'restoremyphoto-models-v1';
 const TILE = 384;
@@ -45,22 +50,33 @@ async function sha256(buffer) {
 
 async function getModelBuffer() {
   const cache = await caches.open(MODEL_CACHE);
-  let response = await cache.match(MODEL_URL);
-  if (response) {
-    const cached = await response.arrayBuffer();
-    if (await sha256(cached) === MODEL_SHA256) return cached;
-    await cache.delete(MODEL_URL);
+  for (const url of MODEL_URLS) {
+    const cachedResponse = await cache.match(url);
+    if (cachedResponse) {
+      const cached = await cachedResponse.arrayBuffer();
+      if (await sha256(cached) === MODEL_SHA256) return cached;
+      await cache.delete(url);
+    }
   }
-  self.postMessage({type:'progress',progress:1,message:'Downloading the 4.9 MB AI model…'});
-  response = await fetch(MODEL_URL, {mode:'cors',cache:'force-cache'});
-  if (!response.ok) throw new Error(`Model download failed (${response.status}).`);
-  const buffer = await response.arrayBuffer();
-  const digest = await sha256(buffer);
-  if (digest !== MODEL_SHA256) throw new Error('The downloaded model did not pass its SHA-256 integrity check.');
-  await cache.put(MODEL_URL, new Response(buffer.slice(0), {headers:{'Content-Type':'application/octet-stream'}}));
-  return buffer;
-}
 
+  self.postMessage({type:'progress',progress:1,message:'Loading the 4.9 MB AI model…'});
+  let lastError = null;
+  for (const url of MODEL_URLS) {
+    try {
+      const response = await fetch(url, {mode:'cors',cache:'force-cache'});
+      if (!response.ok) throw new Error(`Model download failed (${response.status}).`);
+      const buffer = await response.arrayBuffer();
+      const digest = await sha256(buffer);
+      if (digest !== MODEL_SHA256) throw new Error('The downloaded model did not pass its SHA-256 integrity check.');
+      await cache.put(url, new Response(buffer.slice(0), {headers:{'Content-Type':'application/octet-stream'}}));
+      return buffer;
+    } catch (error) {
+      lastError = error;
+      console.warn('Could not load the local or fallback photo model from', url, error);
+    }
+  }
+  throw new Error('The photo AI model could not be downloaded from the site or fallback mirror. ' + (lastError?.message || 'Check the connection and retry.'));
+}
 async function createWasmSession(model) {
   try {
     const session = await ort.InferenceSession.create(model, {executionProviders:['wasm'], graphOptimizationLevel:'all'});
@@ -76,7 +92,7 @@ async function createWasmSession(model) {
 }
 
 async function getSession(preferWebGPU) {
-  if (!ort) throw new Error('ONNX Runtime Web could not be loaded from either CDN. ' + (runtimeLoadError?.message || 'Check the network and try again.'));
+  if (!ort) throw new Error('ONNX Runtime Web could not be loaded from the site or fallback CDNs. ' + (runtimeLoadError?.message || 'Check the network and try again.'));
   if (sessionPromise) return sessionPromise;
   sessionPromise = (async()=>{
     const model = await getModelBuffer();
