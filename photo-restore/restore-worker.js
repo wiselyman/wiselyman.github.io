@@ -1,4 +1,6 @@
-import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
+importScripts('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.js');
+const ort = self.ort;
+if (!ort) throw new Error('ONNX Runtime Web failed to initialize in the worker.');
 
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const MODEL_URL = 'https://huggingface.co/Saimon8420/realesr-general-x4v3-web/resolve/a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1/realesr-general-x4v3-static384.onnx';
