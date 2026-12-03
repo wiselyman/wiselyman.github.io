@@ -1,0 +1,171 @@
+import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
+
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const MODEL_URL = 'https://huggingface.co/Saimon8420/realesr-general-x4v3-web/resolve/a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1/realesr-general-x4v3-static384.onnx';
+const MODEL_SHA256 = '85ff534471b543c25d65079838763531070e18951e441d43edeed45f82ce320a';
+const MODEL_CACHE = 'restoremyphoto-models-v1';
+const TILE = 384;
+const STRIDE = 320;
+const CONTEXT = 32;
+const SCALE = 4;
+let sessionPromise = null;
+let activeJob = 0;
+let cancelRequested = false;
+
+ort.env.wasm.wasmPaths = ORT_BASE;
+ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2)) : 1;
+ort.env.logLevel = 'error';
+
+function hex(buffer) {
+  return [...new Uint8Array(buffer)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function sha256(buffer) {
+  return hex(await crypto.subtle.digest('SHA-256',buffer));
+}
+
+async function getModelBuffer() {
+  const cache = await caches.open(MODEL_CACHE);
+  let response = await cache.match(MODEL_URL);
+  if (response) {
+    const cached = await response.arrayBuffer();
+    if (await sha256(cached) === MODEL_SHA256) return cached;
+    await cache.delete(MODEL_URL);
+  }
+  self.postMessage({type:'progress',progress:1,message:'Downloading the 4.9 MB AI model…'});
+  response = await fetch(MODEL_URL, {mode:'cors',cache:'force-cache'});
+  if (!response.ok) throw new Error(`Model download failed (${response.status}).`);
+  const buffer = await response.arrayBuffer();
+  const digest = await sha256(buffer);
+  if (digest !== MODEL_SHA256) throw new Error('The downloaded model did not pass its SHA-256 integrity check.');
+  await cache.put(MODEL_URL, new Response(buffer.slice(0), {headers:{'Content-Type':'application/octet-stream'}}));
+  return buffer;
+}
+
+async function getSession(preferWebGPU) {
+  if (sessionPromise) return sessionPromise;
+  sessionPromise = (async()=>{
+    const model = await getModelBuffer();
+    if (preferWebGPU && self.navigator.gpu) {
+      try {
+        const s = await ort.InferenceSession.create(model, {executionProviders:['webgpu'], graphOptimizationLevel:'all'});
+        return {session:s,backend:'webgpu'};
+      } catch (error) {
+        console.warn('WebGPU session creation failed; falling back to WASM.',error);
+      }
+    }
+    const s = await ort.InferenceSession.create(model, {executionProviders:['wasm'], graphOptimizationLevel:'all'});
+    return {session:s,backend:'wasm'};
+  })().catch(error=>{sessionPromise=null;throw error;});
+  return sessionPromise;
+}
+
+function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
+
+async function runRestore(message, jobId) {
+  const {width,height,pixels,preferWebGPU}=message;
+  const {session,backend}=await getSession(preferWebGPU);
+  if (jobId !== activeJob || cancelRequested) return;
+  self.postMessage({type:'ready',backend});
+  const source = new Uint8ClampedArray(pixels);
+  const outputWidth = width*SCALE;
+  const outputHeight = height*SCALE;
+  const outputCanvas = new OffscreenCanvas(outputWidth,outputHeight);
+  const outputContext = outputCanvas.getContext('2d');
+  const tileCanvas = new OffscreenCanvas(TILE,TILE);
+  const tileContext = tileCanvas.getContext('2d',{willReadFrequently:true});
+  const tilePixels = tileContext.createImageData(TILE,TILE);
+  const outputTileCanvas = new OffscreenCanvas(TILE*SCALE,TILE*SCALE);
+  const outputTileContext = outputTileCanvas.getContext('2d');
+  const totalX = Math.ceil(width/STRIDE);
+  const totalY = Math.ceil(height/STRIDE);
+  const total = totalX*totalY;
+  let completed=0;
+  const inputName=session.inputNames[0];
+  const outputName=session.outputNames[0];
+
+  for (let tileY=0;tileY<height;tileY+=STRIDE) {
+    for (let tileX=0;tileX<width;tileX+=STRIDE) {
+      if (jobId !== activeJob || cancelRequested) return;
+      const originX=Math.max(0,tileX-CONTEXT);
+      const originY=Math.max(0,tileY-CONTEXT);
+      const localX=tileX-originX;
+      const localY=tileY-originY;
+      for(let y=0;y<TILE;y++){
+        const sy=clamp(originY+y,0,height-1);
+        for(let x=0;x<TILE;x++){
+          const sx=clamp(originX+x,0,width-1);
+          const si=(sy*width+sx)*4;
+          const di=(y*TILE+x)*4;
+          tilePixels.data[di]=source[si];
+          tilePixels.data[di+1]=source[si+1];
+          tilePixels.data[di+2]=source[si+2];
+          tilePixels.data[di+3]=255;
+        }
+      }
+      tileContext.putImageData(tilePixels,0,0);
+      const tensorData=new Float32Array(3*TILE*TILE);
+      const rgba=tilePixels.data;
+      const plane=TILE*TILE;
+      for(let i=0;i<plane;i++){
+        const p=i*4;
+        tensorData[i]=rgba[p]/255;
+        tensorData[plane+i]=rgba[p+1]/255;
+        tensorData[plane*2+i]=rgba[p+2]/255;
+      }
+      const input=new ort.Tensor('float32',tensorData,[1,3,TILE,TILE]);
+      const result=await session.run({[inputName]:input});
+      const output=result[outputName].data;
+      const copyWidth=Math.min(STRIDE,width-tileX);
+      const copyHeight=Math.min(STRIDE,height-tileY);
+      const sourceCropX=localX*SCALE;
+      const sourceCropY=localY*SCALE;
+      const targetCropWidth=copyWidth*SCALE;
+      const targetCropHeight=copyHeight*SCALE;
+      const cropImage=outputTileContext.createImageData(targetCropWidth,targetCropHeight);
+      const cropData=cropImage.data;
+      const outputPlane=(TILE*SCALE)*(TILE*SCALE);
+      for(let y=0;y<targetCropHeight;y++){
+        const sourceRow=(sourceCropY+y)*(TILE*SCALE)+sourceCropX;
+        const destRow=y*targetCropWidth;
+        for(let x=0;x<targetCropWidth;x++){
+          const si=sourceRow+x;
+          const di=(destRow+x)*4;
+          cropData[di]=Math.round(clamp(output[si],0,1)*255);
+          cropData[di+1]=Math.round(clamp(output[outputPlane+si],0,1)*255);
+          cropData[di+2]=Math.round(clamp(output[outputPlane*2+si],0,1)*255);
+          cropData[di+3]=255;
+        }
+      }
+      outputTileContext.clearRect(0,0,TILE*SCALE,TILE*SCALE);
+      outputTileContext.putImageData(cropImage,0,0);
+      outputContext.drawImage(outputTileCanvas,0,0,targetCropWidth,targetCropHeight,tileX*SCALE,tileY*SCALE,targetCropWidth,targetCropHeight);
+      completed++;
+      self.postMessage({type:'progress',progress:Math.min(98,2+(completed/total)*96),message:`Enhancing tile ${completed} of ${total} · ${backend.toUpperCase()}`});
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+  }
+  if (jobId !== activeJob || cancelRequested) return;
+  const blob=await outputCanvas.convertToBlob({type:'image/png'});
+  const buffer=await blob.arrayBuffer();
+  self.postMessage({type:'done',buffer,width:outputWidth,height:outputHeight},[buffer]);
+}
+
+self.onmessage=async(event)=>{
+  const message=event.data || {};
+  if(message.type==='cancel'){
+    cancelRequested=true;
+    activeJob++;
+    self.postMessage({type:'cancelled'});
+    return;
+  }
+  if(message.type==='restore'){
+    cancelRequested=false;
+    const jobId=++activeJob;
+    try{
+      await runRestore(message,jobId);
+    }catch(error){
+      console.error(error);
+      self.postMessage({type:'error',message:error?.message || 'The local AI model could not run in this browser.'});
+    }
+  }
+};
