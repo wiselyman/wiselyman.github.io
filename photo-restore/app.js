@@ -59,7 +59,8 @@
       let bitmap;
       try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
       catch { bitmap = await createImageBitmap(file); }
-      const maxSide = 3200;
+      const smallDevice = window.matchMedia('(max-width: 700px)').matches || (navigator.deviceMemory && navigator.deviceMemory <= 4);
+      const maxSide = smallDevice ? 2000 : 3200;
       const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
       const width = Math.max(1, Math.round(bitmap.width * scale));
       const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -90,9 +91,10 @@
 
   function drawScanCanvas() {
     if (!state.sourceCanvas) return;
-    scanCanvas.width = state.sourceCanvas.width;
-    scanCanvas.height = state.sourceCanvas.height;
-    scanCanvas.getContext('2d').drawImage(state.sourceCanvas, 0, 0);
+    const previewScale = Math.min(1, 1600 / Math.max(state.sourceCanvas.width, state.sourceCanvas.height));
+    scanCanvas.width = Math.max(1, Math.round(state.sourceCanvas.width * previewScale));
+    scanCanvas.height = Math.max(1, Math.round(state.sourceCanvas.height * previewScale));
+    scanCanvas.getContext('2d').drawImage(state.sourceCanvas, 0, 0, scanCanvas.width, scanCanvas.height);
     overlay.setAttribute('viewBox', `0 0 ${state.sourceCanvas.width} ${state.sourceCanvas.height}`);
     overlay.setAttribute('preserveAspectRatio', 'none');
     drawCorners();
@@ -335,7 +337,7 @@
     try {
       validateQuad(state.corners);
       const aspect=estimatedAspect(state.corners);
-      const maxSide=2800;
+      const maxSide=Math.min(3200,Math.max(state.sourceCanvas.width,state.sourceCanvas.height));
       let outWidth, outHeight;
       if (aspect>=1) { outWidth=maxSide; outHeight=Math.max(1,Math.round(maxSide/aspect)); }
       else { outHeight=maxSide; outWidth=Math.max(1,Math.round(maxSide*aspect)); }
@@ -412,10 +414,13 @@
 
   function updateComparison(before,after) {
     const beforeCanvas=$('compareBefore'),afterCanvas=$('compareAfter');
-    beforeCanvas.width=before.width; beforeCanvas.height=before.height;
-    afterCanvas.width=after.width; afterCanvas.height=after.height;
-    beforeCanvas.getContext('2d').drawImage(before,0,0);
-    afterCanvas.getContext('2d').drawImage(after,0,0);
+    const previewScale=Math.min(1,1400/Math.max(before.width,before.height,after.width,after.height));
+    const previewWidth=Math.max(1,Math.round(before.width*previewScale));
+    const previewHeight=Math.max(1,Math.round(before.height*previewScale));
+    beforeCanvas.width=previewWidth; beforeCanvas.height=previewHeight;
+    afterCanvas.width=previewWidth; afterCanvas.height=previewHeight;
+    beforeCanvas.getContext('2d').drawImage(before,0,0,previewWidth,previewHeight);
+    afterCanvas.getContext('2d').drawImage(after,0,0,previewWidth,previewHeight);
     $('compareStage').style.setProperty('--compare',`${$('compareSlider').value}%`);
   }
   $('compareSlider').addEventListener('input',()=>$('compareStage').style.setProperty('--compare',`${$('compareSlider').value}%`));
