@@ -7,6 +7,10 @@ on:
       - ".github/workflows/vendor-photo-ai.yml"
   workflow_dispatch:
 
+concurrency:
+  group: photo-restore-vendor-assets
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -60,4 +64,5 @@ jobs:
             exit 0
           fi
           git commit -m "Vendor browser-local ONNX runtime and photo model"
+          git pull --rebase origin main
           git push
