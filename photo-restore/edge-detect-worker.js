@@ -105,6 +105,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
     );
   }
 
+  sendStatus('Converting pixels to grayscale…');
   for (let y = 1; y < height - 1; y++) {
     const row = y * width;
     for (let x = 1; x < width - 1; x++) {
@@ -124,6 +125,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
 
   sendStatus('Building the edge map…');
 
+  sendStatus('Gradient map ready. Selecting edge points…');
   let threshold = 30;
   let pointCount = 0;
   for (; threshold < 180; threshold += 8) {
