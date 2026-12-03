@@ -3,7 +3,7 @@
 let cvPromise = null;
 
 function loadOpenCV() {
-  if (self.cv && self.cv.Mat) return Promise.resolve(self.cv);
+  if (self.cv && self.cv.Mat) return Promise.resolve({ cv: self.cv });
   if (cvPromise) return cvPromise;
 
   cvPromise = new Promise((resolve, reject) => {
@@ -11,7 +11,7 @@ function loadOpenCV() {
     const finish = (error, cv) => {
       clearTimeout(timeout);
       if (error) reject(error);
-      else if (cv && cv.Mat) resolve(cv);
+      else if (cv && cv.Mat) resolve({ cv });
       else reject(new Error('OpenCV initialized without its matrix API'));
     };
 
@@ -82,7 +82,8 @@ self.onmessage = async event => {
 
   try {
     sendStatus('Loading the edge detector in the background…');
-    const cv = await loadOpenCV();
+    const loaded = await loadOpenCV();
+    const cv = loaded.cv;
 
     if (!pixels || !width || !height || pixels.byteLength !== width * height * 4) {
       throw new Error('The preview image could not be read. Please try another photo.');
