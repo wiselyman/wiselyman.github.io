@@ -52,7 +52,7 @@
 
   async function handleFile(file) {
     if (!file) return;
-    cancelAutoDetect(false);
+    cancelEdgeDetection(false);
     clearStatus();
     if (!file.type.startsWith('image/')) {
       status('Please choose an image file (JPG, PNG or WebP).', 'error');
@@ -151,200 +151,103 @@
     button.innerHTML = '<svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><path d="m6 10 2.2 2.2L14 6.5"/></svg> Auto-detect photo edges';
   }
 
-  function cancelAutoDetect(showMessage = true) {
-    if (!state.detectBusy) return;
-    state.detectJobId += 1;
-    state.detectBusy = false;
+  function cancelEdgeDetection(showMessage = true) {
+    if (!state.edgeBusy && !state.edgeWorker) return;
+
+    state.edgeJobId += 1;
+    if (state.edgeDetectTimer) clearTimeout(state.edgeDetectTimer);
+    state.edgeDetectTimer = null;
+
+    const reject = state.edgeReject;
+    state.edgeReject = null;
+    if (state.edgeWorker) state.edgeWorker.terminate();
+    state.edgeWorker = null;
+    state.edgeBusy = false;
     resetAutoDetectButton();
+
+    if (reject) reject(new Error('EDGE_DETECTION_CANCELLED'));
     if (showMessage) {
       $('detectStatus').textContent = 'Detection cancelled. You can try again or adjust the four corners manually.';
       status('Boundary detection cancelled. Manual adjustment remains available.', 'info');
     }
   }
 
-  function loadOpenCV() {
-    if (window.cv && window.cv.Mat) return Promise.resolve({ cv: window.cv });
-    if (state.cvPromise) return state.cvPromise;
-
-    state.cvPromise = new Promise((resolve, reject) => {
-      let settled = false;
-      const timeout = setTimeout(() => finish(new Error('OpenCV initialization timed out')), 60000);
-      const finish = (error, result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        if (error) reject(error);
-        else resolve(result); // Wrap cv: OpenCV's Module is thenable; never resolve it directly.
-      };
-
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = './vendor/opencv/opencv.js';
-      script.onload = () => {
-        const candidate = window.cv;
-        if (!candidate) {
-          finish(new Error('OpenCV did not expose its runtime'));
-          return;
-        }
-        if (candidate.Mat) {
-          finish(null, { cv: candidate });
-          return;
-        }
-
-        const previous = candidate.onRuntimeInitialized;
-        candidate.onRuntimeInitialized = () => {
-          try {
-            if (typeof previous === 'function') previous();
-            finish(null, { cv: candidate });
-          } catch (error) {
-            finish(error);
-          }
-        };
-
-        // Register OpenCV's thenable callback as a second readiness signal.
-        // The resolved value is always a plain wrapper, not the thenable itself.
-        if (typeof candidate.then === 'function') {
-          candidate.then(
-            () => finish(null, { cv: candidate }),
-            error => finish(error)
-          );
-        }
-      };
-      script.onerror = () => finish(new Error('Could not load the local photo edge detector'));
-      document.head.appendChild(script);
-    }).catch(error => {
-      state.cvPromise = null;
-      throw error;
-    });
-
-    return state.cvPromise;
-  }
-
-  function sortQuad(points) {
-    const cx = points.reduce((sum, point) => sum + point.x, 0) / 4;
-    const cy = points.reduce((sum, point) => sum + point.y, 0) / 4;
-    const sorted = [...points].sort((a, b) =>
-      Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)
-    );
-
-    let start = 0;
-    for (let i = 1; i < 4; i++) {
-      if (sorted[i].x + sorted[i].y < sorted[start].x + sorted[start].y) start = i;
-    }
-
-    const ordered = sorted.slice(start).concat(sorted.slice(0, start));
-    const cross =
-      (ordered[1].x - ordered[0].x) * (ordered[2].y - ordered[1].y) -
-      (ordered[1].y - ordered[0].y) * (ordered[2].x - ordered[1].x);
-
-    return cross < 0
-      ? [ordered[0], ordered[3], ordered[2], ordered[1]]
-      : ordered;
-  }
-
   async function autoDetect() {
-    if (state.detectBusy) {
-      cancelAutoDetect(true);
+    if (state.edgeBusy) {
+      cancelEdgeDetection(true);
       return;
     }
     if (!state.sourceCanvas) return;
 
-    const jobId = ++state.detectJobId;
+    const jobId = ++state.edgeJobId;
     const sourceCanvas = state.sourceCanvas;
-    state.detectBusy = true;
+    state.edgeBusy = true;
     state.cornersReviewed = false;
 
     const button = $('autoDetect');
     button.disabled = false;
     button.textContent = 'Cancel detection';
-    $('detectStatus').textContent = 'Preparing the local edge detector. The page remains interactive while it loads…';
+    $('detectStatus').textContent = 'Preparing a small preview. Lightweight edge detection runs in the background…';
 
-    const resources = [];
+    let worker = null;
     try {
-      const { cv } = await loadOpenCV();
-      if (jobId !== state.detectJobId || state.sourceCanvas !== sourceCanvas) return;
-
-      $('detectStatus').textContent = 'Preparing a smaller preview for edge detection…';
       const maxSide = 850;
       const scale = Math.min(1, maxSide / Math.max(sourceCanvas.width, sourceCanvas.height));
       const small = document.createElement('canvas');
       small.width = Math.max(1, Math.round(sourceCanvas.width * scale));
       small.height = Math.max(1, Math.round(sourceCanvas.height * scale));
-      small.getContext('2d', { willReadFrequently: true }).drawImage(
-        sourceCanvas, 0, 0, small.width, small.height
-      );
+      const context = small.getContext('2d', { willReadFrequently: true });
+      context.drawImage(sourceCanvas, 0, 0, small.width, small.height);
+      const imageData = context.getImageData(0, 0, small.width, small.height);
       const scaleX = small.width / sourceCanvas.width;
       const scaleY = small.height / sourceCanvas.height;
 
-      $('detectStatus').textContent = 'Finding the printed photo boundary…';
-      const src = cv.imread(small); resources.push(src);
-      const gray = new cv.Mat(); resources.push(gray);
-      const blur = new cv.Mat(); resources.push(blur);
-      const edges = new cv.Mat(); resources.push(edges);
-      const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5)); resources.push(kernel);
-      const contours = new cv.MatVector(); resources.push(contours);
-      const hierarchy = new cv.Mat(); resources.push(hierarchy);
+      worker = new Worker('./edge-detect-worker.js?v=20261203-9');
+      state.edgeWorker = worker;
 
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-      await new Promise(requestAnimationFrame);
-      if (jobId !== state.detectJobId) return;
+      const result = await new Promise((resolve, reject) => {
+        state.edgeReject = reject;
+        state.edgeDetectTimer = setTimeout(
+          () => reject(new Error('Boundary detection took too long on this device.')),
+          30000
+        );
 
-      cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
-      cv.Canny(blur, edges, 35, 110);
-      await new Promise(requestAnimationFrame);
-      if (jobId !== state.detectJobId) return;
+        worker.onmessage = event => {
+          const data = event.data || {};
+          if (data.jobId !== jobId) return;
 
-      cv.dilate(edges, edges, kernel, new cv.Point(-1, -1), 1);
-      cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-
-      let best = null;
-      let bestArea = 0;
-      const imageArea = small.width * small.height;
-      const contourCount = contours.size();
-
-      for (let i = 0; i < contourCount; i++) {
-        if (jobId !== state.detectJobId) return;
-
-        const contour = contours.get(i);
-        let approx = null;
-        try {
-          const area = Math.abs(cv.contourArea(contour));
-          if (area < imageArea * 0.10 || area <= bestArea) continue;
-
-          const perimeter = cv.arcLength(contour, true);
-          approx = new cv.Mat();
-          cv.approxPolyDP(contour, approx, 0.018 * perimeter, true);
-
-          if (approx.rows === 4 && cv.isContourConvex(approx)) {
-            const values = approx.data32S;
-            const points = [];
-            for (let j = 0; j < 4; j++) {
-              points.push({ x: values[j * 2], y: values[j * 2 + 1] });
-            }
-            best = sortQuad(points);
-            bestArea = area;
+          if (data.type === 'status') {
+            $('detectStatus').textContent = data.message || 'Detecting the photo boundary…';
+          } else if (data.type === 'result') {
+            resolve(data);
+          } else if (data.type === 'error') {
+            reject(new Error(data.message || 'The edge detector could not process this photo.'));
           }
-        } finally {
-          if (approx) approx.delete();
-          contour.delete();
-        }
+        };
 
-        if (i > 0 && i % 40 === 0) {
-          $('detectStatus').textContent = `Checking photo edges… ${Math.round((i / Math.max(1, contourCount)) * 100)}%`;
-          await new Promise(requestAnimationFrame);
-        }
-      }
+        worker.onerror = event => {
+          reject(new Error(event.message || 'The background edge detector stopped unexpectedly.'));
+        };
 
-      if (jobId !== state.detectJobId) return;
+        worker.postMessage({
+          type: 'detect',
+          jobId,
+          width: small.width,
+          height: small.height,
+          pixels: imageData.data.buffer
+        }, [imageData.data.buffer]);
+      });
 
-      if (!best) {
+      if (jobId !== state.edgeJobId || state.sourceCanvas !== sourceCanvas) return;
+
+      if (!result.corners) {
         state.corners = defaultCorners(sourceCanvas.width, sourceCanvas.height);
         state.cornersReviewed = false;
         drawCorners();
         $('detectStatus').textContent = 'No clear four-edge boundary found. Drag the handles to the four corners of the print.';
         status('Automatic detection could not confidently find all four edges. Manual corner adjustment is ready.', 'info');
       } else {
-        state.corners = best.map(point => ({
+        state.corners = result.corners.map(point => ({
           x: clamp(point.x / scaleX, 0, sourceCanvas.width - 1),
           y: clamp(point.y / scaleY, 0, sourceCanvas.height - 1)
         }));
@@ -354,18 +257,18 @@
         status('Photo edges detected. Review the four handles before straightening.', 'info');
       }
     } catch (error) {
-      if (jobId !== state.detectJobId) return;
+      if (jobId !== state.edgeJobId || (error && error.message === 'EDGE_DETECTION_CANCELLED')) return;
       console.error(error);
       $('detectStatus').textContent = 'Automatic detection stopped. You can still drag the four handles manually or try again.';
       status(`Automatic detection could not finish: ${error.message || 'unknown error'}. Manual adjustment is still available.`, 'info');
     } finally {
-      for (const resource of resources.reverse()) {
-        if (resource && typeof resource.delete === 'function') {
-          try { resource.delete(); } catch (_) {}
-        }
-      }
-      if (jobId === state.detectJobId) {
-        state.detectBusy = false;
+      if (jobId === state.edgeJobId) {
+        if (state.edgeDetectTimer) clearTimeout(state.edgeDetectTimer);
+        state.edgeDetectTimer = null;
+        state.edgeReject = null;
+        if (state.edgeWorker === worker) state.edgeWorker = null;
+        if (worker) worker.terminate();
+        state.edgeBusy = false;
         resetAutoDetectButton();
       }
     }
