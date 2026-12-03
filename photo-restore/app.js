@@ -439,7 +439,7 @@
 
   function makeWorker() {
     if (state.worker) return state.worker;
-    state.worker=new Worker('./restore-worker.js',{type:'module'});
+    state.worker=new Worker('./restore-worker.js');
     state.worker.addEventListener('message',onWorkerMessage);
     state.worker.addEventListener('error',(event)=>{
       console.error(event);
