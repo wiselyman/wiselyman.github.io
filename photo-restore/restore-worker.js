@@ -1,8 +1,30 @@
-importScripts('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.js');
-const ort = self.ort;
-if (!ort) throw new Error('ONNX Runtime Web failed to initialize in the worker.');
-
-const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const ORT_CDN_BASES = [
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/',
+  'https://unpkg.com/onnxruntime-web@1.31.1/dist/'
+];
+let ort = null;
+let runtimeBase = null;
+let runtimeLoadError = null;
+for (const base of ORT_CDN_BASES) {
+  try {
+    importScripts(base + 'ort.webgpu.min.js');
+    ort = self.ort || null;
+    if (ort) { runtimeBase = base; break; }
+    runtimeLoadError = new Error('The ONNX Runtime Web bundle loaded without exposing its runtime.');
+  } catch (error) {
+    runtimeLoadError = error;
+  }
+}
+if (ort) {
+  try {
+    ort.env.wasm.wasmPaths = runtimeBase;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2)) : 1;
+    ort.env.logLevel = 'error';
+  } catch (error) {
+    runtimeLoadError = error;
+    ort = null;
+  }
+}
 const MODEL_URL = 'https://huggingface.co/Saimon8420/realesr-general-x4v3-web/resolve/a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1/realesr-general-x4v3-static384.onnx';
 const MODEL_SHA256 = '85ff534471b543c25d65079838763531070e18951e441d43edeed45f82ce320a';
 const MODEL_CACHE = 'restoremyphoto-models-v1';
@@ -13,10 +35,6 @@ const SCALE = 4;
 let sessionPromise = null;
 let activeJob = 0;
 let cancelRequested = false;
-
-ort.env.wasm.wasmPaths = ORT_BASE;
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2)) : 1;
-ort.env.logLevel = 'error';
 
 function hex(buffer) {
   return [...new Uint8Array(buffer)].map(b=>b.toString(16).padStart(2,'0')).join('');
@@ -43,20 +61,34 @@ async function getModelBuffer() {
   return buffer;
 }
 
+async function createWasmSession(model) {
+  try {
+    const session = await ort.InferenceSession.create(model, {executionProviders:['wasm'], graphOptimizationLevel:'all'});
+    return {session,backend:'wasm'};
+  } catch (firstError) {
+    const alternateBase = ORT_CDN_BASES.find(base=>base!==runtimeBase);
+    if (!alternateBase) throw firstError;
+    ort.env.wasm.wasmPaths = alternateBase;
+    runtimeBase = alternateBase;
+    const session = await ort.InferenceSession.create(model, {executionProviders:['wasm'], graphOptimizationLevel:'all'});
+    return {session,backend:'wasm'};
+  }
+}
+
 async function getSession(preferWebGPU) {
+  if (!ort) throw new Error('ONNX Runtime Web could not be loaded from either CDN. ' + (runtimeLoadError?.message || 'Check the network and try again.'));
   if (sessionPromise) return sessionPromise;
   sessionPromise = (async()=>{
     const model = await getModelBuffer();
     if (preferWebGPU && self.navigator.gpu) {
       try {
-        const s = await ort.InferenceSession.create(model, {executionProviders:['webgpu'], graphOptimizationLevel:'all'});
-        return {session:s,backend:'webgpu'};
+        const session = await ort.InferenceSession.create(model, {executionProviders:['webgpu'], graphOptimizationLevel:'all'});
+        return {session,backend:'webgpu'};
       } catch (error) {
         console.warn('WebGPU session creation failed; falling back to WASM.',error);
       }
     }
-    const s = await ort.InferenceSession.create(model, {executionProviders:['wasm'], graphOptimizationLevel:'all'});
-    return {session:s,backend:'wasm'};
+    return await createWasmSession(model);
   })().catch(error=>{sessionPromise=null;throw error;});
   return sessionPromise;
 }
