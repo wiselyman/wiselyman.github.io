@@ -291,12 +291,50 @@
     return solveLinearSystem(matrix,vector);
   }
 
+  function validateQuad(points) {
+    if (points.length !== 4) throw new Error('Please mark all four corners of the printed photo.');
+    let direction = 0;
+    let twiceArea = 0;
+    for (let i=0;i<4;i++) {
+      const a=points[i], b=points[(i+1)%4], c=points[(i+2)%4];
+      const cross=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+      if (Math.abs(cross)<1) throw new Error('Two corner handles are too close. Move them to the actual photo corners.');
+      const sign=Math.sign(cross);
+      if (direction && sign!==direction) throw new Error('The four handles must follow the photo edge in order. Move each handle to its matching corner.');
+      direction=sign;
+      twiceArea += a.x*b.y-b.x*a.y;
+      if (distance(a,b)<12) throw new Error('The selected photo edge is too short. Check the corner handles.');
+    }
+    const area=Math.abs(twiceArea)/2;
+    if (area < state.sourceCanvas.width*state.sourceCanvas.height*0.025) {
+      throw new Error('The selected area is too small. Move the handles around the printed photo.');
+    }
+  }
+
+  function cropToAspect(source,targetAspect) {
+    const currentAspect=source.width/source.height;
+    if (Math.abs(currentAspect-targetAspect)<0.005) return source;
+    let sx=0, sy=0, sw=source.width, sh=source.height;
+    if (currentAspect>targetAspect) {
+      sw=Math.max(1,Math.round(source.height*targetAspect));
+      sx=Math.round((source.width-sw)/2);
+    } else {
+      sh=Math.max(1,Math.round(source.width/targetAspect));
+      sy=Math.round((source.height-sh)/2);
+    }
+    const cropped=document.createElement('canvas');
+    cropped.width=sw; cropped.height=sh;
+    cropped.getContext('2d').drawImage(source,sx,sy,sw,sh,0,0,sw,sh);
+    return cropped;
+  }
+
   async function rectifyPerspective() {
     if (!state.sourceCanvas || state.corners.length!==4) return;
     const button=$('rectifyButton');
     button.disabled=true; button.textContent='Straightening…';
     try {
-      const aspect=selectedAspect(state.corners);
+      validateQuad(state.corners);
+      const aspect=estimatedAspect(state.corners);
       const maxSide=2800;
       let outWidth, outHeight;
       if (aspect>=1) { outWidth=maxSide; outHeight=Math.max(1,Math.round(maxSide/aspect)); }
@@ -327,7 +365,7 @@
       const result=document.createElement('canvas');
       result.width=outWidth; result.height=outHeight;
       result.getContext('2d').putImageData(output,0,0);
-      state.rectifiedCanvas=result;
+      state.rectifiedCanvas=ratioSelect.value==='auto' ? result : cropToAspect(result,selectedAspect(state.corners));
       state.aiCanvas=null;
       createAdjustedCanvas();
       showRestoreEditor();
@@ -363,6 +401,7 @@
     ctx.filter='none';
     state.currentCanvas=state.adjustedCanvas;
     state.aiCanvas=null;
+    $('downloadButton').textContent='Download photo';
     updateComparison(state.rectifiedCanvas,state.adjustedCanvas);
     $('resultDimensions').textContent=`${state.adjustedCanvas.width.toLocaleString()} × ${state.adjustedCanvas.height.toLocaleString()} px`;
   }
@@ -449,6 +488,7 @@
     $('aiButton').innerHTML='Enhance with AI <span aria-hidden="true">✦</span>';
     $('aiProgress').classList.add('hidden');
     $('cancelAI').classList.add('hidden');
+    ['brightness','contrast','saturation','resetAdjustments','backToCorners'].forEach(id=>$(id).disabled=false);
     if (!success) {
       state.currentCanvas=state.adjustedCanvas;
       updateComparison(state.rectifiedCanvas,state.adjustedCanvas);
@@ -469,6 +509,7 @@
     $('aiButton').disabled=true;
     $('aiButton').textContent='Preparing AI…';
     $('cancelAI').classList.remove('hidden');
+    ['brightness','contrast','saturation','resetAdjustments','backToCorners'].forEach(id=>$(id).disabled=true);
     setAIProgress(0,'Preparing a local AI model…');
     try {
       const preferWebGPU=!!navigator.gpu;
@@ -514,6 +555,10 @@
     state.sourceCanvas=null; state.corners=[]; state.rectifiedCanvas=null; state.adjustedCanvas=null; state.aiCanvas=null; state.currentCanvas=null;
     $('filePicker').value=''; $('cameraPicker').value='';
     $('brightness').value=0; $('contrast').value=100; $('saturation').value=100;
+    ['brightness','contrast','saturation','resetAdjustments','backToCorners'].forEach(id=>$(id).disabled=false);
+    $('aiButton').disabled=false; $('aiButton').innerHTML='Enhance with AI <span aria-hidden="true">✦</span>';
+    $('aiProgress').classList.add('hidden'); $('cancelAI').classList.add('hidden');
+    $('progressBar').style.width='0%'; $('progressPercent').textContent='0%';
     scanEditor.classList.add('hidden'); restoreEditor.classList.add('hidden'); uploadCard.classList.remove('hidden'); clearStatus();
     $('downloadButton').textContent='Download photo';
     $('workspace').scrollIntoView({behavior:'smooth',block:'start'});
