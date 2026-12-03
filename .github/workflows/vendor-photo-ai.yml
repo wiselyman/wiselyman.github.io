@@ -38,14 +38,7 @@ jobs:
           cp /tmp/onnxruntime-web/package/dist/ort-wasm-simd-threaded.wasm photo-restore/vendor/onnxruntime-web/
           rm -f photo-restore/vendor/onnxruntime-web/ort-wasm-simd-threaded.asyncify.* photo-restore/vendor/onnxruntime-web/ort-wasm-simd-threaded.jspi.*
 
-          mkdir -p photo-restore/vendor/opencv
-          curl -fsSL --retry 3 --retry-delay 2 \
-            'https://registry.npmjs.org/@techstark/opencv-js/-/opencv-js-4.12.0-release.1.tgz' \
-            -o /tmp/opencv-js.tgz
-          mkdir -p /tmp/opencv-js
-          tar -xzf /tmp/opencv-js.tgz -C /tmp/opencv-js
-          cp /tmp/opencv-js/package/dist/opencv.js photo-restore/vendor/opencv/
-          cp /tmp/opencv-js/package/LICENSE photo-restore/vendor/opencv/
+          rm -rf photo-restore/vendor/opencv
 
           MODEL=photo-restore/models/realesr-general-x4v3-static384.onnx
           curl -fsSL --retry 3 --retry-delay 2 \
@@ -61,7 +54,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A photo-restore/vendor/onnxruntime-web photo-restore/vendor/opencv photo-restore/models
+          git add -A photo-restore/vendor photo-restore/models
           if git diff --cached --quiet; then
             echo "Browser AI assets are already up to date."
             exit 0
