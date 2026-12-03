@@ -32,7 +32,7 @@ A static, browser-only photo scanning and enhancement tool published as a subpat
 ## Third-party components and model provenance
 
 - ONNX Runtime Web 1.31.1 — MIT, https://github.com/microsoft/onnxruntime
-- OpenCV.js 4.x — Apache-2.0, https://opencv.org/license/
+- OpenCV.js 4.12.0-release.1 from `@techstark/opencv-js` — Apache-2.0, https://github.com/techstark/opencv-js
 - Real-ESRGAN general x4v3 static 384 ONNX — BSD-3-Clause, based on Xintao Wang et al., https://github.com/xinntao/Real-ESRGAN
 - Model source: https://huggingface.co/Saimon8420/realesr-general-x4v3-web
 - Model commit: `a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1`
