@@ -443,7 +443,8 @@
     state.worker.addEventListener('message',onWorkerMessage);
     state.worker.addEventListener('error',(event)=>{
       console.error(event);
-      finishAI(false,'The local AI worker stopped unexpectedly. You can still download the straightened photo.');
+      const detail=event.message ? ` (${event.message}${event.filename ? ` — ${event.filename}:${event.lineno}` : ''})` : '';
+      finishAI(false,'The local AI worker stopped unexpectedly'+detail+'. You can still download the straightened photo.');
     });
     return state.worker;
   }
