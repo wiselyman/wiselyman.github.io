@@ -68,7 +68,7 @@ function isConvex(points) {
 
 function sideSupport(a, b, magnitude, width, height) {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  const steps = Math.max(2, Math.ceil(length / 2.5));
+  const steps = Math.max(2, Math.ceil(length / 4));
   let supported = 0;
 
   for (let i = 0; i <= steps; i++) {
@@ -122,6 +122,8 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
     }
   }
 
+  sendStatus('Building the edge map…');
+
   let threshold = 30;
   let pointCount = 0;
   for (; threshold < 180; threshold += 8) {
@@ -136,7 +138,8 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
   }
   if (pointCount < 40) return null;
 
-  const sampleStep = Math.max(1, Math.ceil(pointCount / 18000));
+  sendStatus('Selecting the strongest edge pixels…');
+  const sampleStep = Math.max(1, Math.ceil(pointCount / 8000));
   const xs = new Int16Array(Math.ceil(pointCount / sampleStep));
   const ys = new Int16Array(xs.length);
   let seen = 0;
@@ -155,7 +158,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
     }
   }
 
-  sendStatus('Finding long straight edges…');
+  sendStatus(`Voting for straight edges using ${stored.toLocaleString()} samples…`);
 
   const diagonal = Math.ceil(Math.hypot(width, height));
   const rhoCount = diagonal * 2 + 1;
@@ -178,6 +181,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
   }
 
   const minVotes = Math.max(24, Math.round(Math.min(width, height) * 0.16));
+  sendStatus('Collecting the strongest line candidates…');
   const rawPeaks = [];
 
   for (let theta = 0; theta < 180; theta++) {
@@ -224,7 +228,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
         Math.abs(alignedRho - line.rho) < 18;
     });
     if (!duplicate) lines.push(candidate);
-    if (lines.length >= 48) break;
+    if (lines.length >= 32) break;
   }
 
   if (lines.length < 4) return null;
@@ -260,7 +264,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
   }
 
   linePairs.sort((a, b) => b.votes - a.votes);
-  const pairs = linePairs.slice(0, 120);
+  const pairs = linePairs.slice(0, 80);
   sendStatus('Checking candidate photo rectangles…');
 
   let best = null;
