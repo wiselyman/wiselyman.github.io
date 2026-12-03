@@ -16,7 +16,7 @@ A static, browser-only photo scanning and enhancement tool published as a subpat
 - Static HTML/CSS/JavaScript. No application server or database.
 - OpenCV.js is loaded only when the user requests automatic edge detection.
 - Perspective rectification is implemented in local JavaScript using an inverse homography and bilinear sampling; no photo is uploaded.
-- AI upscaling runs in a module Web Worker using ONNX Runtime Web 1.31.1.
+- AI upscaling runs in a dedicated Web Worker using ONNX Runtime Web 1.31.1; the classic worker import path supports the WebGPU execution provider.
 - The 4.9 MB ONNX model is fetched from a pinned Hugging Face commit, SHA-256 checked, then cached with the browser Cache API.
 - WebGPU is attempted first. WASM is the fallback. Without cross-origin isolation, WASM is configured for one thread.
 - The original phone photo is kept in memory only; no analytics or photo-upload endpoint is included.
