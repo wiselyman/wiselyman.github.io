@@ -62,11 +62,23 @@ async function getSession(preferWebGPU) {
 function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
 
 async function runRestore(message, jobId) {
-  const {width,height,pixels,preferWebGPU}=message;
+  let {width,height,pixels,preferWebGPU}=message;
   const {session,backend}=await getSession(preferWebGPU);
   if (jobId !== activeJob || cancelRequested) return;
+  let source = new Uint8ClampedArray(pixels);
+  if (backend==='wasm' && Math.max(width,height)>640) {
+    const originalCanvas=new OffscreenCanvas(width,height);
+    originalCanvas.getContext('2d').putImageData(new ImageData(source,width,height),0,0);
+    const scale=640/Math.max(width,height);
+    const smallerWidth=Math.max(1,Math.round(width*scale));
+    const smallerHeight=Math.max(1,Math.round(height*scale));
+    const smallerCanvas=new OffscreenCanvas(smallerWidth,smallerHeight);
+    const smallerContext=smallerCanvas.getContext('2d',{willReadFrequently:true});
+    smallerContext.drawImage(originalCanvas,0,0,smallerWidth,smallerHeight);
+    source=smallerContext.getImageData(0,0,smallerWidth,smallerHeight).data;
+    width=smallerWidth; height=smallerHeight;
+  }
   self.postMessage({type:'ready',backend});
-  const source = new Uint8ClampedArray(pixels);
   const outputWidth = width*SCALE;
   const outputHeight = height*SCALE;
   const outputCanvas = new OffscreenCanvas(outputWidth,outputHeight);
