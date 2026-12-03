@@ -16,8 +16,8 @@ A static, browser-only photo scanning and enhancement tool published as a subpat
 - Static HTML/CSS/JavaScript. No application server or database.
 - OpenCV.js is loaded only when the user requests automatic edge detection.
 - Perspective rectification is implemented in local JavaScript using an inverse homography and bilinear sampling; no photo is uploaded.
-- AI upscaling runs in a dedicated Web Worker using ONNX Runtime Web 1.31.1. The worker tries jsDelivr and then unpkg for the runtime bundle, and falls back from WebGPU to WASM.
-- The 4.9 MB ONNX model is fetched from a pinned Hugging Face commit, SHA-256 checked, then cached with the browser Cache API.
+- AI upscaling runs in a dedicated Web Worker using ONNX Runtime Web 1.31.1. It prefers runtime binaries and the model hosted as static files on this GitHub Pages site, falls back to jsDelivr/unpkg and Hugging Face if needed, and falls back from WebGPU to WASM.
+- The 4.9 MB ONNX model is vendored under `models/` from a pinned Hugging Face commit, SHA-256 checked, then cached with the browser Cache API. Hugging Face remains a fallback mirror.
 - WebGPU is attempted first. WASM is the fallback. Without cross-origin isolation, WASM is configured for one thread.
 - The original phone photo is kept in memory only; no analytics or photo-upload endpoint is included.
 
@@ -38,7 +38,7 @@ A static, browser-only photo scanning and enhancement tool published as a subpat
 - Model commit: `a09f86b0a5f8e3c2f2c9a0e40a65564bfc9214c1`
 - Model SHA-256: `85ff534471b543c25d65079838763531070e18951e441d43edeed45f82ce320a`
 
-The model is fetched from Hugging Face as a static file. This is a model-file download only; user photos are not sent to Hugging Face or any other server.
+The model is hosted as a static file on this GitHub Pages site. Its upstream source is the pinned Hugging Face model above; Hugging Face is used only as a fallback mirror. User photos are not sent to Hugging Face or any other server.
 
 ## Local test
 
