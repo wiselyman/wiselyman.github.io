@@ -165,7 +165,7 @@
       };
       script.onerror = () => { clearTimeout(timeout); reject(new Error('Could not load the photo edge detector')); };
       document.head.appendChild(script);
-    });
+    }).catch(error=>{ state.cvPromise=null; throw error; });
     return state.cvPromise;
   }
 
@@ -188,7 +188,7 @@
     $('detectStatus').textContent = 'Loading the local edge-detection library…';
     try {
       const cv = await loadOpenCV();
-      const maxSide = 1400;
+      const maxSide = 1100;
       const scale = Math.min(1, maxSide / Math.max(state.sourceCanvas.width, state.sourceCanvas.height));
       const small = document.createElement('canvas');
       small.width = Math.round(state.sourceCanvas.width * scale);
@@ -202,7 +202,7 @@
       cv.GaussianBlur(gray, blur, new cv.Size(5,5), 0);
       cv.Canny(blur, edges, 35, 110);
       cv.dilate(edges, edges, kernel, new cv.Point(-1,-1), 1);
-      cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+      cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
       let best = null;
       let bestArea = 0;
       const imageArea = small.width * small.height;
@@ -518,7 +518,8 @@
     setAIProgress(0,'Preparing a local AI model…');
     try {
       const preferWebGPU=!!navigator.gpu;
-      const maxSide=preferWebGPU?1280:640;
+      const smallDevice=window.matchMedia('(max-width: 700px)').matches || (navigator.deviceMemory && navigator.deviceMemory <= 4);
+      const maxSide=preferWebGPU?(smallDevice?768:1280):640;
       const scale=Math.min(1,maxSide/Math.max(state.adjustedCanvas.width,state.adjustedCanvas.height));
       const width=Math.max(1,Math.round(state.adjustedCanvas.width*scale));
       const height=Math.max(1,Math.round(state.adjustedCanvas.height*scale));
