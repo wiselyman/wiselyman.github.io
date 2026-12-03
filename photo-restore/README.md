@@ -26,7 +26,7 @@ A static, browser-only photo scanning and enhancement tool published as a subpat
 - The MVP does **not** yet remove individual scratches, repair tears/missing regions, restore faces with a dedicated face model, or colorize black-and-white images. Those require separate models, quality testing and commercial-license review.
 - Automatic edge detection may fail when the print blends into the background, is covered, or has strong glare. Manual corner adjustment is the fallback.
 - The first version corrects perspective, not complex paper curvature or folds.
-- AI upscaling is capped to a browser-friendly input size (1280 px on WebGPU-capable devices, 640 px on the CPU fallback). The result is 4× the AI input size, not necessarily 4× the original camera resolution.
+- AI upscaling is capped to a browser-friendly input size (1280 px on desktop WebGPU, 768 px on mobile WebGPU, and 640 px on the CPU fallback). The result is 4× the AI input size, not necessarily 4× the original camera resolution.
 - Safari/iOS generally uses the WASM path for ONNX Runtime Web; performance varies by device.
 
 ## Third-party components and model provenance
