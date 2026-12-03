@@ -149,7 +149,7 @@
     state.cvPromise = new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.async = true;
-      script.src = 'https://docs.opencv.org/4.x/opencv.js';
+      script.src = './vendor/opencv/opencv.js';
       const timeout = setTimeout(() => reject(new Error('OpenCV initialization timed out')), 35000);
       script.onload = () => {
         const candidate = window.cv;
