@@ -103,6 +103,7 @@ function detectPhotoBoundary(pixels, width, height, sendStatus) {
     gray[i] = Math.round(
       pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114
     );
+    if (i > 0 && i % 30000 === 0) sendStatus('Grayscale ' + i + '/' + pixelCount);
   }
 
   sendStatus('Converting pixels to grayscale…');
