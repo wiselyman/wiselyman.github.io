@@ -10,8 +10,12 @@
     adjustedCanvas: null,
     aiCanvas: null,
     currentCanvas: null,
-    cvPromise: null,
     worker: null,
+    edgeWorker: null,
+    edgeBusy: false,
+    edgeJobId: 0,
+    edgeDetectTimer: null,
+    edgeReject: null,
     aiBusy: false,
     activeDrag: -1,
     lastObjectUrl: null,
@@ -51,6 +55,7 @@
 
   async function handleFile(file) {
     if (!file) return;
+    cancelEdgeDetection(false);
     clearStatus();
     if (!file.type.startsWith('image/')) {
       status('Please choose an image file (JPG, PNG or WebP).', 'error');
@@ -143,108 +148,134 @@
   overlay.addEventListener('pointerup', stopDrag);
   overlay.addEventListener('pointercancel', stopDrag);
 
-  function loadOpenCV() {
-    if (window.cv && window.cv.Mat) return Promise.resolve(window.cv);
-    if (state.cvPromise) return state.cvPromise;
-    state.cvPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = './vendor/opencv/opencv.js';
-      const timeout = setTimeout(() => reject(new Error('OpenCV initialization timed out')), 35000);
-      script.onload = () => {
-        const candidate = window.cv;
-        if (candidate && candidate.Mat) {
-          clearTimeout(timeout); resolve(candidate); return;
-        }
-        if (candidate) {
-          const previous = candidate.onRuntimeInitialized;
-          candidate.onRuntimeInitialized = () => {
-            if (typeof previous === 'function') previous();
-            clearTimeout(timeout); resolve(candidate);
-          };
-        } else {
-          clearTimeout(timeout); reject(new Error('OpenCV did not initialize'));
-        }
-      };
-      script.onerror = () => { clearTimeout(timeout); reject(new Error('Could not load the photo edge detector')); };
-      document.head.appendChild(script);
-    }).catch(error=>{ state.cvPromise=null; throw error; });
-    return state.cvPromise;
+  function resetAutoDetectButton() {
+    const button = $('autoDetect');
+    button.disabled = false;
+    button.innerHTML = '<svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><path d="m6 10 2.2 2.2L14 6.5"/></svg> Auto-detect photo edges';
   }
 
-  function sortQuad(points) {
-    const cx = points.reduce((s,p)=>s+p.x,0)/4;
-    const cy = points.reduce((s,p)=>s+p.y,0)/4;
-    const sorted = [...points].sort((a,b)=>Math.atan2(a.y-cy,a.x-cx)-Math.atan2(b.y-cy,b.x-cx));
-    let start = 0;
-    for (let i=1;i<4;i++) if (sorted[i].x+sorted[i].y < sorted[start].x+sorted[start].y) start=i;
-    const ordered = sorted.slice(start).concat(sorted.slice(0,start));
-    const cross = (ordered[1].x-ordered[0].x)*(ordered[2].y-ordered[1].y)-(ordered[1].y-ordered[0].y)*(ordered[2].x-ordered[1].x);
-    if (cross < 0) return [ordered[0], ordered[3], ordered[2], ordered[1]];
-    return ordered;
+  function cancelEdgeDetection(showMessage = true) {
+    if (!state.edgeBusy && !state.edgeWorker) return;
+
+    state.edgeJobId += 1;
+    if (state.edgeDetectTimer) clearTimeout(state.edgeDetectTimer);
+    state.edgeDetectTimer = null;
+
+    const reject = state.edgeReject;
+    state.edgeReject = null;
+
+    if (state.edgeWorker) state.edgeWorker.terminate();
+    state.edgeWorker = null;
+    state.edgeBusy = false;
+    resetAutoDetectButton();
+
+    if (reject) reject(new Error('EDGE_DETECTION_CANCELLED'));
+    if (showMessage) {
+      $('detectStatus').textContent = 'Detection cancelled. You can try again or adjust the four corners manually.';
+      status('Boundary detection cancelled. The page is still responsive; manual adjustment remains available.', 'info');
+    }
   }
 
   async function autoDetect() {
+    if (state.edgeBusy) {
+      cancelEdgeDetection(true);
+      return;
+    }
     if (!state.sourceCanvas) return;
+
+    const jobId = ++state.edgeJobId;
+    const sourceCanvas = state.sourceCanvas;
     state.cornersReviewed = false;
+    state.edgeBusy = true;
+
     const button = $('autoDetect');
-    button.disabled = true; button.textContent = 'Detecting edges…';
-    $('detectStatus').textContent = 'Loading the local edge-detection library…';
+    button.disabled = false;
+    button.textContent = 'Cancel detection';
+    $('detectStatus').textContent = 'Preparing a small preview. Detection runs in the background so the page stays responsive…';
+
+    let worker = null;
     try {
-      const cv = await loadOpenCV();
-      const maxSide = 1100;
-      const scale = Math.min(1, maxSide / Math.max(state.sourceCanvas.width, state.sourceCanvas.height));
+      // Keep pixel work bounded before transferring it to the worker.
+      const maxSide = 900;
+      const scale = Math.min(1, maxSide / Math.max(sourceCanvas.width, sourceCanvas.height));
       const small = document.createElement('canvas');
-      small.width = Math.round(state.sourceCanvas.width * scale);
-      small.height = Math.round(state.sourceCanvas.height * scale);
-      small.getContext('2d').drawImage(state.sourceCanvas, 0, 0, small.width, small.height);
-      const src = cv.imread(small);
-      const gray = new cv.Mat(), blur = new cv.Mat(), edges = new cv.Mat();
-      const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5,5));
-      const contours = new cv.MatVector(), hierarchy = new cv.Mat();
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-      cv.GaussianBlur(gray, blur, new cv.Size(5,5), 0);
-      cv.Canny(blur, edges, 35, 110);
-      cv.dilate(edges, edges, kernel, new cv.Point(-1,-1), 1);
-      cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-      let best = null;
-      let bestArea = 0;
-      const imageArea = small.width * small.height;
-      for (let i=0; i<contours.size(); i++) {
-        const contour = contours.get(i);
-        const area = Math.abs(cv.contourArea(contour));
-        if (area < imageArea * 0.10 || area <= bestArea) { contour.delete(); continue; }
-        const perimeter = cv.arcLength(contour, true);
-        const approx = new cv.Mat();
-        cv.approxPolyDP(contour, approx, 0.018 * perimeter, true);
-        if (approx.rows === 4 && cv.isContourConvex(approx)) {
-          const values = approx.data32S;
-          const points = [];
-          for (let j=0;j<4;j++) points.push({x:values[j*2],y:values[j*2+1]});
-          best = sortQuad(points); bestArea = area;
-        }
-        approx.delete(); contour.delete();
-      }
-      src.delete(); gray.delete(); blur.delete(); edges.delete(); kernel.delete(); contours.delete(); hierarchy.delete();
-      if (!best) {
-        state.corners = defaultCorners(state.sourceCanvas.width, state.sourceCanvas.height);
+      small.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+      small.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+      const smallContext = small.getContext('2d', { willReadFrequently: true });
+      smallContext.drawImage(sourceCanvas, 0, 0, small.width, small.height);
+      const imageData = smallContext.getImageData(0, 0, small.width, small.height);
+      const scaleX = small.width / sourceCanvas.width;
+      const scaleY = small.height / sourceCanvas.height;
+
+      worker = new Worker('./edge-detect-worker.js?v=20261203-5');
+      state.edgeWorker = worker;
+
+      const result = await new Promise((resolve, reject) => {
+        state.edgeReject = reject;
+        state.edgeDetectTimer = setTimeout(
+          () => reject(new Error('Boundary detection took too long on this device.')),
+          60000
+        );
+
+        worker.onmessage = event => {
+          const data = event.data || {};
+          if (data.jobId !== jobId) return;
+
+          if (data.type === 'status') {
+            $('detectStatus').textContent = data.message || 'Detecting photo edges in the background…';
+          } else if (data.type === 'result') {
+            resolve(data);
+          } else if (data.type === 'error') {
+            reject(new Error(data.message || 'The edge detector could not process this photo.'));
+          }
+        };
+
+        worker.onerror = event => {
+          reject(new Error(event.message || 'The background edge detector stopped unexpectedly.'));
+        };
+
+        worker.postMessage({
+          type: 'detect',
+          jobId,
+          width: small.width,
+          height: small.height,
+          pixels: imageData.data.buffer
+        }, [imageData.data.buffer]);
+      });
+
+      if (jobId !== state.edgeJobId) return;
+
+      if (!result.corners) {
+        state.corners = defaultCorners(sourceCanvas.width, sourceCanvas.height);
+        state.cornersReviewed = false;
         drawCorners();
-        $('detectStatus').textContent = 'No clear four-edge boundary found. Drag the handles to the four corners of the print.';
+        $('detectStatus').textContent = 'No clear four-edge boundary found. Drag the handles to the four corners of the printed photo.';
         status('Automatic detection could not confidently find all four edges. Manual corner adjustment is ready.', 'info');
       } else {
-        state.corners = best.map(p => ({x:p.x/scale,y:p.y/scale}));
+        state.corners = result.corners.map(point => ({
+          x: clamp(point.x / scaleX, 0, sourceCanvas.width - 1),
+          y: clamp(point.y / scaleY, 0, sourceCanvas.height - 1)
+        }));
         state.cornersReviewed = true;
         drawCorners();
-        $('detectStatus').textContent = 'Photo boundary found. Check the handles — especially corners hidden by glare, shadows or fingers.';
+        $('detectStatus').textContent = 'Photo boundary found. Check all four handles before straightening.';
         status('Photo edges detected. Review the four handles before straightening.', 'info');
       }
     } catch (error) {
+      if (jobId !== state.edgeJobId || (error && error.message === 'EDGE_DETECTION_CANCELLED')) return;
       console.error(error);
-      $('detectStatus').textContent = 'Automatic detection is unavailable. You can still drag the four handles manually.';
-      status('The automatic edge detector could not load. Manual corner adjustment and straightening are still available.', 'info');
+      $('detectStatus').textContent = 'Automatic detection stopped. You can still drag the four handles manually or try again.';
+      status(`Automatic detection could not finish: ${error.message || 'unknown error'}. Manual adjustment is still available.`, 'info');
     } finally {
-      button.disabled = false;
-      button.innerHTML = '<svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><path d="m6 10 2.2 2.2L14 6.5"/></svg> Auto-detect photo edges';
+      if (jobId === state.edgeJobId) {
+        if (state.edgeDetectTimer) clearTimeout(state.edgeDetectTimer);
+        state.edgeDetectTimer = null;
+        state.edgeReject = null;
+        if (state.edgeWorker === worker) state.edgeWorker = null;
+        if (worker) worker.terminate();
+        state.edgeBusy = false;
+        resetAutoDetectButton();
+      }
     }
   }
   $('autoDetect').addEventListener('click', autoDetect);
