@@ -5,6 +5,7 @@
   const state = {
     sourceCanvas: null,
     corners: [],
+    cornersReviewed: false,
     rectifiedCanvas: null,
     adjustedCanvas: null,
     aiCanvas: null,
@@ -71,6 +72,7 @@
       bitmap.close?.();
       state.sourceCanvas = canvas;
       state.corners = defaultCorners(width, height);
+      state.cornersReviewed = false;
       state.rectifiedCanvas = null;
       state.adjustedCanvas = null;
       state.aiCanvas = null;
@@ -134,6 +136,7 @@
     const point = eventToImagePoint(event);
     if (!point) return;
     state.corners[state.activeDrag] = point;
+    state.cornersReviewed = true;
     drawCorners();
   });
   function stopDrag() { state.activeDrag = -1; }
@@ -183,6 +186,7 @@
 
   async function autoDetect() {
     if (!state.sourceCanvas) return;
+    state.cornersReviewed = false;
     const button = $('autoDetect');
     button.disabled = true; button.textContent = 'Detecting edges…';
     $('detectStatus').textContent = 'Loading the local edge-detection library…';
@@ -229,6 +233,7 @@
         status('Automatic detection could not confidently find all four edges. Manual corner adjustment is ready.', 'info');
       } else {
         state.corners = best.map(p => ({x:p.x/scale,y:p.y/scale}));
+        state.cornersReviewed = true;
         drawCorners();
         $('detectStatus').textContent = 'Photo boundary found. Check the handles — especially corners hidden by glare, shadows or fingers.';
         status('Photo edges detected. Review the four handles before straightening.', 'info');
@@ -332,6 +337,10 @@
 
   async function rectifyPerspective() {
     if (!state.sourceCanvas || state.corners.length!==4) return;
+    if (!state.cornersReviewed) {
+      status('First tap “Auto-detect photo edges” or drag the four handles to the printed photo corners.', 'info');
+      return;
+    }
     const button=$('rectifyButton');
     button.disabled=true; button.textContent='Straightening…';
     try {
@@ -559,7 +568,7 @@
     if (state.worker) { state.worker.terminate(); state.worker=null; }
     state.aiBusy=false;
     if (state.lastObjectUrl) URL.revokeObjectURL(state.lastObjectUrl);
-    state.sourceCanvas=null; state.corners=[]; state.rectifiedCanvas=null; state.adjustedCanvas=null; state.aiCanvas=null; state.currentCanvas=null;
+    state.sourceCanvas=null; state.corners=[]; state.cornersReviewed=false; state.rectifiedCanvas=null; state.adjustedCanvas=null; state.aiCanvas=null; state.currentCanvas=null;
     $('filePicker').value=''; $('cameraPicker').value='';
     $('brightness').value=0; $('contrast').value=100; $('saturation').value=100;
     ['brightness','contrast','saturation','resetAdjustments','backToCorners'].forEach(id=>$(id).disabled=false);
